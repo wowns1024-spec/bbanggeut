@@ -5,3 +5,4 @@ Dockerfile* text eol=lf
 *.yml text eol=lf
 ci/jenkins/server/deploy/wj-deploy-backend text eol=lf
 /frontend/assets/models/ggml-small-ko-q5_0.bin filter=lfs diff=lfs merge=lfs -text
+/frontend/assets/models/ggml-small-ko-q5_1.bin filter=lfs diff=lfs merge=lfs -text
