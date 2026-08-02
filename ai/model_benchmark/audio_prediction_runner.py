@@ -239,8 +239,10 @@ def window_waveform(
 
 @contextmanager
 def repository_import_path(repository: Path) -> Iterator[None]:
+    repository = repository.resolve()
     previous_directory = Path.cwd()
     previous_path = list(sys.path)
+    previous_modules = dict(sys.modules)
     os.chdir(repository)
     sys.path.insert(0, str(repository))
     sys.path.insert(0, str(repository / "pytorch"))
@@ -249,6 +251,22 @@ def repository_import_path(repository: Path) -> Iterator[None]:
     finally:
         os.chdir(previous_directory)
         sys.path[:] = previous_path
+        missing = object()
+        for name, module in tuple(sys.modules.items()):
+            previous = previous_modules.get(name, missing)
+            if previous is module:
+                continue
+            module_file = getattr(module, "__file__", None)
+            if not module_file:
+                continue
+            try:
+                Path(module_file).resolve().relative_to(repository)
+            except (OSError, ValueError):
+                continue
+            if previous is missing:
+                sys.modules.pop(name, None)
+            else:
+                sys.modules[name] = previous
 
 
 def checkpoint_state_dict(checkpoint: Any) -> dict[str, Any]:

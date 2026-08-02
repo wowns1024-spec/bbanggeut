@@ -1,6 +1,8 @@
 import csv
+import importlib
 import json
 from pathlib import Path
+import sys
 import tempfile
 import unittest
 
@@ -17,6 +19,7 @@ from audio_prediction_runner import (
     load_class_names,
     load_manifest_samples,
     quantize_tensor,
+    repository_import_path,
     sha256_file,
     window_waveform,
 )
@@ -122,6 +125,34 @@ class AudioPredictionRunnerTests(unittest.TestCase):
 
         self.assertEqual(checkpoint_state_dict(nested), nested["model"])
         self.assertEqual(checkpoint_state_dict(direct), direct)
+
+    def test_repository_imports_do_not_leak_generic_module_names(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            first = root / "first"
+            second = root / "second"
+            (first / "collision_models").mkdir(parents=True)
+            (second / "pytorch").mkdir(parents=True)
+            (first / "collision_models" / "__init__.py").write_text(
+                "ORIGIN = 'first'\n",
+                encoding="utf-8",
+            )
+            (second / "pytorch" / "collision_models.py").write_text(
+                "ORIGIN = 'second'\n",
+                encoding="utf-8",
+            )
+
+            with repository_import_path(first):
+                module = importlib.import_module("collision_models")
+                self.assertEqual(module.ORIGIN, "first")
+
+            self.assertNotIn("collision_models", sys.modules)
+
+            with repository_import_path(second):
+                module = importlib.import_module("collision_models")
+                self.assertEqual(module.ORIGIN, "second")
+
+            self.assertNotIn("collision_models", sys.modules)
 
 
 if __name__ == "__main__":
