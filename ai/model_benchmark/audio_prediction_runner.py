@@ -9,6 +9,7 @@ import csv
 from datetime import datetime, timezone
 import hashlib
 import importlib
+import importlib.util
 import json
 import os
 from pathlib import Path
@@ -281,6 +282,15 @@ def checkpoint_state_dict(checkpoint: Any) -> dict[str, Any]:
     raise ValueError("PyTorch checkpoint has no model state dictionary")
 
 
+def load_module_file(path: Path, name: str) -> Any:
+    spec = importlib.util.spec_from_file_location(name, path)
+    if spec is None or spec.loader is None:
+        raise ImportError(f"could not load Python module from {path}")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
 class Predictor:
     sample_rate: int
     class_names: list[str]
@@ -421,7 +431,10 @@ class PannsCnn10Predictor(Predictor):
         self.precision = "fp16-autocast" if self.device.type == "cuda" else "fp32"
         self.class_names = load_class_names(class_map)
         with repository_import_path(repository):
-            model_module = importlib.import_module("models")
+            model_module = load_module_file(
+                repository / "pytorch" / "models.py",
+                "_wj_panns_cnn10_models",
+            )
             self.model = model_module.Cnn10(
                 sample_rate=self.sample_rate,
                 window_size=1024,

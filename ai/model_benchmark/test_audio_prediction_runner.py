@@ -4,6 +4,7 @@ import json
 from pathlib import Path
 import sys
 import tempfile
+import types
 import unittest
 
 try:
@@ -17,6 +18,7 @@ from audio_prediction_runner import (
     dequantize_tensor,
     laughter_indices,
     load_class_names,
+    load_module_file,
     load_manifest_samples,
     quantize_tensor,
     repository_import_path,
@@ -153,6 +155,31 @@ class AudioPredictionRunnerTests(unittest.TestCase):
                 self.assertEqual(module.ORIGIN, "second")
 
             self.assertNotIn("collision_models", sys.modules)
+
+    def test_module_file_loading_ignores_generic_module_cache_collision(self):
+        with tempfile.TemporaryDirectory() as directory:
+            module_path = Path(directory) / "models.py"
+            module_path.write_text(
+                "class Cnn10:\n"
+                "    origin = 'panns-file'\n",
+                encoding="utf-8",
+            )
+            cached = types.ModuleType("models")
+            cached.origin = "unrelated-cache"
+            previous = sys.modules.get("models")
+            sys.modules["models"] = cached
+            try:
+                loaded = load_module_file(
+                    module_path,
+                    "_wj_test_panns_models",
+                )
+                self.assertEqual(loaded.Cnn10.origin, "panns-file")
+                self.assertIs(sys.modules["models"], cached)
+            finally:
+                if previous is None:
+                    sys.modules.pop("models", None)
+                else:
+                    sys.modules["models"] = previous
 
 
 if __name__ == "__main__":
