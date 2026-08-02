@@ -1,5 +1,17 @@
 # AI model benchmark tools
 
+웃음 탐지 모델 비교의 데이터 분할, 예측 JSONL 계약, 공통 정확도 계산 방법은
+[`자료/docs/사람이 읽을 문서/07-웃음탐지모델벤치마크.md`](../../자료/docs/사람이%20읽을%20문서/07-웃음탐지모델벤치마크.md)에 정리되어 있습니다.
+
+`audio_accuracy_runner.py`는 모델별 어댑터가 생성한 동일 형식의 예측을 받아
+validation 임계값과 test Precision·Recall·F1·FP/hour·추론 지연시간을 계산합니다.
+
+`audio_prediction_runner.py`는 YAMNet TFLite, EfficientAT MN10, PANNs CNN10을
+각 공식 전처리·클래스맵으로 실행하고 공통 JSONL 예측과 Jetson 자원 통계를
+생성합니다. `run_audio_accuracy_comparison.sh`는 세 후보를 순환 순서로 세 번씩
+평가합니다. `audio_comparison_report.py`는 반복 결과를 JSON·CSV·Markdown으로
+묶되 제품 운영 기준이 확정되기 전에 임의의 최종 모델을 선정하지 않습니다.
+
 Jetson에서 모델을 공정하게 비교하기 위한 로컬 전용 도구 모음입니다.
 
 ## 포함된 도구
@@ -18,6 +30,11 @@ Jetson에서 모델을 공정하게 비교하기 위한 로컬 전용 도구 모
     분리해 계산합니다.
   - 모델·데이터셋 SHA-256, 조건별 FP/FN, 실패 프레임, Jetson 자원 사용량을
     함께 기록합니다.
+- `prepare_audio_benchmark_models.sh`
+  - 오디오 모델 가중치, 공식 소스 커밋과 클래스맵을 해시로 검증합니다.
+- `audio_prediction_runner.py`, `audio_accuracy_runner.py`
+  - 모델별 추론과 모델 공통 임계값·정확도 계산을 분리합니다.
+  - validation에서 선택한 임계값을 test에 고정하고 FP/hour를 계산합니다.
 - `models/`
   - 기존 PC 재현용 소형 모델 파일입니다.
   - TensorRT 엔진은 Jetson 환경 의존적이므로 저장소에 커밋하지 않습니다.

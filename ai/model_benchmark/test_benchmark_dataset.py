@@ -7,6 +7,7 @@ from benchmark_dataset import (
     add_sample,
     create_dataset,
     load_dataset,
+    review_sample,
     validate_dataset,
 )
 
@@ -76,6 +77,34 @@ class BenchmarkDatasetTests(unittest.TestCase):
             self.assertTrue(any("sha256 mismatch" in error for error in errors))
             self.assertTrue(any("sizeBytes mismatch" in error for error in errors))
 
+    def test_review_records_verified_status_and_duration(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            media = root / "sample.wav"
+            media.write_bytes(b"audio")
+            create_dataset(root, "audio-test")
+            add_sample(
+                root=root,
+                sample_id="laughter-clear-001",
+                media_path=media,
+                split="validation",
+                conditions=["small-laughter"],
+                labels=["laughter"],
+                notes=None,
+            )
+
+            sample = review_sample(
+                root,
+                "laughter-clear-001",
+                status="verified",
+                duration_seconds=12.5,
+            )
+
+            self.assertEqual(sample["review"]["status"], "verified")
+            self.assertFalse(sample["review"]["manualReviewRequired"])
+            self.assertEqual(sample["durationSeconds"], 12.5)
+            self.assertEqual(validate_dataset(root), [])
+
     def test_rejects_duplicate_sample_id(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
@@ -94,6 +123,35 @@ class BenchmarkDatasetTests(unittest.TestCase):
             add_sample(**arguments)
             with self.assertRaisesRegex(ValueError, "duplicate sample ID"):
                 add_sample(**arguments)
+
+    def test_detects_session_leakage_across_splits(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            first = root / "first.wav"
+            second = root / "second.wav"
+            first.write_bytes(b"first")
+            second.write_bytes(b"second")
+            create_dataset(root, "audio-test")
+            for sample_id, media, split in (
+                ("validation-laugh-001", first, "validation"),
+                ("test-laugh-001", second, "test"),
+            ):
+                add_sample(
+                    root=root,
+                    sample_id=sample_id,
+                    media_path=media,
+                    split=split,
+                    conditions=["laughter"],
+                    labels=["laughter"],
+                    notes=None,
+                    session_id="office-session-001",
+                )
+
+            errors = validate_dataset(root)
+
+            self.assertTrue(
+                any("appears in multiple splits" in error for error in errors)
+            )
 
     def test_manifest_is_json_serializable(self):
         with tempfile.TemporaryDirectory() as directory:

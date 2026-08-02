@@ -1,0 +1,128 @@
+import csv
+import json
+from pathlib import Path
+import tempfile
+import unittest
+
+try:
+    import numpy as np
+except ImportError:  # Production inference dependency is optional in lightweight CI.
+    np = None
+
+from audio_prediction_runner import (
+    LAUGHTER_CLASS_NAMES,
+    checkpoint_state_dict,
+    dequantize_tensor,
+    laughter_indices,
+    load_class_names,
+    load_manifest_samples,
+    quantize_tensor,
+    sha256_file,
+    window_waveform,
+)
+
+
+class AudioPredictionRunnerTests(unittest.TestCase):
+    def test_loads_quoted_class_map_and_resolves_names(self):
+        with tempfile.TemporaryDirectory() as directory:
+            class_map = Path(directory) / "classes.csv"
+            with class_map.open("w", encoding="utf-8", newline="") as target:
+                writer = csv.writer(target)
+                writer.writerow(["index", "mid", "display_name"])
+                writer.writerow([0, "/m/zero", "Speech"])
+                for index, name in reversed(
+                    list(enumerate(LAUGHTER_CLASS_NAMES, start=1))
+                ):
+                    writer.writerow([index, f"/m/{index}", name])
+
+            names = load_class_names(class_map)
+
+            self.assertEqual(names[-1], "Chuckle, chortle")
+            self.assertEqual(laughter_indices(names), (1, 2, 3, 4, 5, 6))
+
+    def test_requires_every_laughter_class_name(self):
+        with self.assertRaisesRegex(ValueError, "Baby laughter"):
+            laughter_indices(["Laughter", "Speech"])
+
+    @unittest.skipIf(np is None, "numpy is not installed in lightweight CI")
+    def test_windows_audio_with_overlap_and_zero_padding(self):
+        waveform = np.arange(14, dtype=np.float32)
+
+        windows = list(
+            window_waveform(
+                waveform,
+                sample_rate=10,
+                window_seconds=0.8,
+                hop_seconds=0.4,
+            )
+        )
+
+        self.assertEqual([index for index, _ in windows], [0, 1, 2])
+        self.assertEqual([len(values) for _, values in windows], [8, 8, 8])
+        np.testing.assert_array_equal(windows[-1][1][-2:], np.zeros(2))
+
+    @unittest.skipIf(np is None, "numpy is not installed in lightweight CI")
+    def test_quantizes_and_dequantizes_tflite_values(self):
+        detail = {
+            "dtype": np.int8,
+            "quantization": (0.1, -3),
+        }
+
+        quantized = quantize_tensor(np.array([-0.2, 0.0, 0.4]), detail)
+        restored = dequantize_tensor(quantized, detail)
+
+        np.testing.assert_array_equal(quantized, np.array([-5, -3, 1], dtype=np.int8))
+        np.testing.assert_allclose(restored, np.array([-0.2, 0.0, 0.4]), atol=1e-6)
+
+    def test_manifest_filters_splits_and_requires_review(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            media = root / "sample.wav"
+            media.write_bytes(b"wave")
+            manifest = {
+                "samples": [
+                    {
+                        "sampleId": "validation-laughter-001",
+                        "media": "sample.wav",
+                        "sha256": sha256_file(media),
+                        "split": "validation",
+                        "review": {"status": "verified"},
+                    },
+                    {
+                        "sampleId": "test-laughter-001",
+                        "media": "sample.wav",
+                        "sha256": sha256_file(media),
+                        "split": "test",
+                        "review": {"status": "provisional"},
+                    },
+                ]
+            }
+            (root / "dataset.json").write_text(
+                json.dumps(manifest),
+                encoding="utf-8",
+            )
+
+            selected = load_manifest_samples(
+                root,
+                splits={"validation"},
+                allow_provisional=False,
+            )
+            self.assertEqual([row["sampleId"] for row in selected], ["validation-laughter-001"])
+
+            with self.assertRaisesRegex(ValueError, "not verified"):
+                load_manifest_samples(
+                    root,
+                    splits={"test"},
+                    allow_provisional=False,
+                )
+
+    def test_extracts_nested_and_direct_state_dicts(self):
+        nested = {"model": {"layer.weight": object()}}
+        direct = {"layer.weight": object()}
+
+        self.assertEqual(checkpoint_state_dict(nested), nested["model"])
+        self.assertEqual(checkpoint_state_dict(direct), direct)
+
+
+if __name__ == "__main__":
+    unittest.main()

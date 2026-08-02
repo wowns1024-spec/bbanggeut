@@ -86,6 +86,7 @@ type Snapshot = {
       inferenceMeanMs?: number | null;
       inferenceP95Ms?: number | null;
       measuredFrames?: number | null;
+      measuredSamples?: number | null;
       memoryMb?: number | null;
     };
     accuracy?: {
@@ -99,15 +100,37 @@ type Snapshot = {
         mAP50_95?: number | null;
       };
       operatingPoint?: {
+        threshold?: number | null;
         confidence?: number | null;
         matchIou?: number | null;
         truePositive?: number | null;
         falsePositive?: number | null;
         falseNegative?: number | null;
+        trueNegative?: number | null;
         precision?: number | null;
         recall?: number | null;
         f1?: number | null;
+        falsePositivesPerHour?: number | null;
+        negativeDurationSeconds?: number | null;
       };
+      calibration?: {
+        split?: string | null;
+        threshold?: number | null;
+        precision?: number | null;
+        recall?: number | null;
+        f1?: number | null;
+      } | null;
+      byCondition?: Array<{
+        condition: string;
+        sampleCount: number;
+        truePositive: number;
+        falsePositive: number;
+        falseNegative: number;
+        trueNegative: number;
+        precision: number;
+        recall: number;
+        f1: number;
+      }>;
       byScenario?: Array<{
         scenario: string;
         imageCount: number;
@@ -171,6 +194,8 @@ type Snapshot = {
       totalFrames?: number | null;
       completedTasks?: number | null;
       totalTasks?: number | null;
+      completedSamples?: number | null;
+      totalSamples?: number | null;
       percent?: number | null;
       stage?: string | null;
     };
@@ -190,15 +215,15 @@ type HistoryPoint = {
 const audioCandidates = [
   {
     name: "YAMNet",
-    note: "현재 운영 기준선입니다. 연결된 진단 JSONL이 있을 때만 지연시간과 표본 수를 표시합니다.",
+    note: "현재 운영 기준선인 16 kHz TFLite 후보입니다.",
   },
   {
     name: "EfficientAT MN10",
-    note: "동일 평가 데이터셋에서 실행 결과가 생성되기 전까지 수치를 표시하지 않습니다.",
+    note: "32 kHz 입력과 공식 mel 전처리를 사용하는 MN10 후보입니다.",
   },
   {
     name: "PANNs CNN10",
-    note: "정답 라벨 기반 평가와 Jetson 성능 측정을 완료한 뒤 비교 결과에 포함합니다.",
+    note: "공식 AudioSet CNN10 체크포인트를 사용하는 32 kHz 후보입니다.",
   },
 ];
 
@@ -374,6 +399,11 @@ export function BenchmarkDashboard() {
       snapshot?.comparisons.filter((row) => row.component === "vision") ?? [],
     [snapshot?.comparisons],
   );
+  const audioComparisons = useMemo(
+    () =>
+      snapshot?.comparisons.filter((row) => row.component === "audio") ?? [],
+    [snapshot?.comparisons],
+  );
   const comparisonDecisions = useMemo(() => {
     const computed = comparisons.filter(
       (row) =>
@@ -439,6 +469,14 @@ export function BenchmarkDashboard() {
   const events = snapshot?.events ?? [];
   const benchmarkProgress = snapshot?.benchmarkProgress ?? null;
   const progressPercent = benchmarkProgress?.progress.percent ?? null;
+  const progressIsAudio = benchmarkProgress?.component === "audio";
+  const progressCompleted = progressIsAudio
+    ? benchmarkProgress?.progress.completedSamples
+    : benchmarkProgress?.progress.completedFrames;
+  const progressTotal = progressIsAudio
+    ? benchmarkProgress?.progress.totalSamples
+    : benchmarkProgress?.progress.totalFrames;
+  const progressUnit = progressIsAudio ? "samples" : "frames";
   const resourceSource = sourceState(
     snapshot?.freshness?.sources.resources,
     snapshot != null &&
@@ -979,37 +1017,70 @@ export function BenchmarkDashboard() {
                       <span>측정되지 않은 성능 수치는 N/A</span>
                     </div>
                     <span className="mono result-count">
-                      {snapshot?.audio.sampleCount ?? 0} SAMPLES
+                      {audioComparisons.length} RUNS
                     </span>
                   </div>
                   <div className="audio-grid">
                     {audioCandidates.map((model) => {
-                      const isMeasuredYamnet =
-                        model.name === snapshot?.audio.model &&
-                        (snapshot?.audio.sampleCount ?? 0) > 0;
+                      const measured = audioComparisons.find(
+                        (row) => row.model === model.name,
+                      );
+                      const operating = measured?.accuracy?.operatingPoint;
                       return (
                         <article className="audio-model" key={model.name}>
                           <h3>{model.name}</h3>
                           <p>{model.note}</p>
                           <div className="audio-stat">
-                            <span>macro F1</span>
-                            <strong>N/A</strong>
+                            <span>test F1</span>
+                            <strong>{formatPercent(operating?.f1)}</strong>
                           </div>
                           <div className="audio-stat">
-                            <span>mean latency</span>
+                            <span>precision / recall</span>
                             <strong>
-                              {isMeasuredYamnet
-                                ? `${formatNumber(snapshot.audio.latencyMeanMs)} ms`
+                              {operating
+                                ? `${formatPercent(operating.precision)} / ${formatPercent(operating.recall)}`
+                                : "N/A"}
+                            </strong>
+                          </div>
+                          <div className="audio-stat">
+                            <span>FP / hour</span>
+                            <strong>
+                              {formatNumber(operating?.falsePositivesPerHour, 2)}
+                            </strong>
+                          </div>
+                          <div className="audio-stat">
+                            <span>mean / p95 latency</span>
+                            <strong>
+                              {measured?.metrics.inferenceMeanMs != null
+                                ? `${formatNumber(measured.metrics.inferenceMeanMs)} / ${formatNumber(measured.metrics.inferenceP95Ms)} ms`
+                                : "N/A"}
+                            </strong>
+                          </div>
+                          <div className="audio-stat">
+                            <span>max GPU / power</span>
+                            <strong>
+                              {measured?.resources?.gpuPercentMax != null
+                                ? `${formatNumber(measured.resources.gpuPercentMax, 0)}% / ${measured.resources.powerMwMax != null ? `${formatNumber(measured.resources.powerMwMax / 1000, 2)} W` : "N/A"}`
+                                : "N/A"}
+                            </strong>
+                          </div>
+                          <div className="audio-stat">
+                            <span>max RAM / temperature</span>
+                            <strong>
+                              {measured?.resources?.ramUsedMbMax != null
+                                ? `${formatNumber(measured.resources.ramUsedMbMax, 0)} MB / ${formatNumber(measured.resources.temperatureCMax, 1)} °C`
                                 : "N/A"}
                             </strong>
                           </div>
                           <div className="audio-stat">
                             <span>measured samples</span>
                             <strong>
-                              {isMeasuredYamnet
-                                ? snapshot.audio.sampleCount
-                                : "N/A"}
+                              {measured?.metrics.measuredSamples ?? "N/A"}
                             </strong>
+                          </div>
+                          <div className="audio-stat">
+                            <span>calibrated threshold</span>
+                            <strong>{formatNumber(operating?.threshold, 3)}</strong>
                           </div>
                         </article>
                       );
@@ -1049,7 +1120,9 @@ export function BenchmarkDashboard() {
                   <div className="experiment-card">
                     <div className="experiment-top">
                       <div>
-                        <p className="eyebrow">Vision benchmark</p>
+                        <p className="eyebrow">
+                          {progressIsAudio ? "Audio benchmark" : "Vision benchmark"}
+                        </p>
                         <p className="experiment-model">
                           {benchmarkProgress.model ?? "N/A"}
                         </p>
@@ -1068,12 +1141,10 @@ export function BenchmarkDashboard() {
                     </div>
                     <div className="progress-meta mono">
                       <span>
-                        {benchmarkProgress.progress.completedFrames?.toLocaleString() ??
-                          "N/A"}{" "}
+                        {progressCompleted?.toLocaleString() ?? "N/A"}{" "}
                         /{" "}
-                        {benchmarkProgress.progress.totalFrames?.toLocaleString() ??
-                          "N/A"}{" "}
-                        frames
+                        {progressTotal?.toLocaleString() ?? "N/A"}{" "}
+                        {progressUnit}
                       </span>
                       <span>
                         {progressPercent != null
@@ -1091,8 +1162,12 @@ export function BenchmarkDashboard() {
                         value={benchmarkProgress.dataset ?? "N/A"}
                       />
                       <ConfigItem
-                        label="Tasks"
-                        value={`${benchmarkProgress.progress.completedTasks ?? "N/A"} / ${benchmarkProgress.progress.totalTasks ?? "N/A"}`}
+                        label={progressIsAudio ? "Samples" : "Tasks"}
+                        value={
+                          progressIsAudio
+                            ? `${benchmarkProgress.progress.completedSamples ?? "N/A"} / ${benchmarkProgress.progress.totalSamples ?? "N/A"}`
+                            : `${benchmarkProgress.progress.completedTasks ?? "N/A"} / ${benchmarkProgress.progress.totalTasks ?? "N/A"}`
+                        }
                       />
                       <ConfigItem
                         label="Sample"
