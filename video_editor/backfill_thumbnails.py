@@ -47,7 +47,7 @@ WORKERS = int(os.environ.get("BACKFILL_WORKERS", "2"))
 
 # 워커 주소. 같은 도커 네트워크 안에서 컨테이너 이름으로 부른다.
 WORKER_BASE = os.environ.get(
-    "BACKFILL_WORKER_BASE", "http://william-james-editor-api-1:8000"
+    "BACKFILL_WORKER_BASE", "http://editor-api:18080"
 )
 
 TIMEOUT_SECONDS = float(os.environ.get("BACKFILL_TIMEOUT", "120"))
